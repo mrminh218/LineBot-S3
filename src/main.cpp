@@ -18,6 +18,15 @@ const uint8_t SENSOR_PINS[5] = {4, 5, 6, 7, 8};
 // Nút nhấn & LED báo trạng thái trên ESP32-S3
 #define BTN_MODE_PIN 14
 volatile int g_obstacleCm = 18; // mutable copy for remote tuning (Core 0 <-> Core 1)
+volatile int g_obsTurnPwm   = 155;
+volatile int g_obsTurn90LMs = 320;
+volatile int g_obsTurn90RMs = 320;
+volatile int g_obsDrivePwm  = 150;
+volatile int g_obsOutMs     = 450;
+volatile int g_obsPassMs    = 850;
+volatile int g_uCreepMs     = 120;
+volatile int g_uSpinSpeed   = 155;
+volatile int g_uAlignMs     = 55;
 #define WALL_SPEED      105
 #define RGB_PIN 48 // Đổi thành 38 nếu board của bạn dùng LED ở chân 38
 
@@ -31,7 +40,7 @@ bool SWAP_MOTORS = true;     // Đổi kênh Trái <-> Phải nếu đấu chéo
 bool REVERSE_SENSORS = true; // Đảo thứ tự mắt 1..5 <-> 5..1
 
 // Tốc độ (Thang PWM 0 - 255)
-volatile int BASE_SPEED = 175; // Tốc độ chạy thẳng cơ bản (Core 0 <-> Core 1)
+volatile int BASE_SPEED = 165; // Tốc độ chạy thẳng cơ bản (Core 0 <-> Core 1)
 int MAX_SPEED = 255;  // Tốc độ tối đa cho bánh ngoài khi cua
 int TURN_SPEED = 160; // Tốc độ xoay tìm line khi bị mất dấu hoàn toàn
 
@@ -116,6 +125,15 @@ void nvsLoadParams() {
   BASE_SPEED = g_prefs.getInt(kKeyBaseSpeed, BASE_SPEED);
   g_obstacleCm = g_prefs.getInt(kKeyObstacleCm, g_obstacleCm);
   LINE_THRESHOLD = g_prefs.getUShort(kKeyLineThreshold, LINE_THRESHOLD);
+  g_obsTurnPwm   = g_prefs.getInt("ob_tpwm", g_obsTurnPwm);
+  g_obsTurn90LMs = g_prefs.getInt("ob_t90l", g_obsTurn90LMs);
+  g_obsTurn90RMs = g_prefs.getInt("ob_t90r", g_obsTurn90RMs);
+  g_obsDrivePwm  = g_prefs.getInt("ob_dpwm", g_obsDrivePwm);
+  g_obsOutMs     = g_prefs.getInt("ob_out",  g_obsOutMs);
+  g_obsPassMs    = g_prefs.getInt("ob_pass", g_obsPassMs);
+  g_uCreepMs     = g_prefs.getInt("u_creep", g_uCreepMs);
+  g_uSpinSpeed   = g_prefs.getInt("u_spin",  g_uSpinSpeed);
+  g_uAlignMs     = g_prefs.getInt("u_align", g_uAlignMs);
 
   if (g_prefs.getBool(kKeyCalOk, false)) {
     bool valid = true;
@@ -165,6 +183,15 @@ void nvsSaveParams() {
   g_prefs.putInt(kKeyBaseSpeed, BASE_SPEED);
   g_prefs.putInt(kKeyObstacleCm, g_obstacleCm);
   g_prefs.putUShort(kKeyLineThreshold, LINE_THRESHOLD);
+  g_prefs.putInt("ob_tpwm", g_obsTurnPwm);
+  g_prefs.putInt("ob_t90l", g_obsTurn90LMs);
+  g_prefs.putInt("ob_t90r", g_obsTurn90RMs);
+  g_prefs.putInt("ob_dpwm", g_obsDrivePwm);
+  g_prefs.putInt("ob_out",  g_obsOutMs);
+  g_prefs.putInt("ob_pass", g_obsPassMs);
+  g_prefs.putInt("u_creep", g_uCreepMs);
+  g_prefs.putInt("u_spin",  g_uSpinSpeed);
+  g_prefs.putInt("u_align", g_uAlignMs);
   g_prefs.end();
 }
 

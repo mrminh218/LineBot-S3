@@ -18,22 +18,26 @@ bool SWAP_SIDE_SENSORS = false;   // đổi nếu gắn nhầm trái/phải
 // ---------------- 2. THÔNG SỐ ----------------
 #define JUNC_HI            600    // mắt chính "chắc chắn là vạch" (nền trắng thật < 120)
 #define BOX_HI             850    // mắt chính coi là đen đặc (ô đích)
-#define JUNC_CONFIRM_MS     18    // mắt bên phải sáng liên tục ngần này ms
+#define JUNC_CONFIRM_MS     35    // mắt bên phải sáng liên tục ngần này ms
 #define JUNC_REARM_MS       30    // cả 2 mắt bên tắt liên tục ngần này ms mới bắt ngã rẽ tiếp
-#define JUNC_COOLDOWN_MS   300
-#define JUNC_MAX_ERR       700    // |lastError| lớn hơn mức này thì bỏ qua (chống nhiễu)
+#define JUNC_COOLDOWN_MS   650    // khóa đủ lâu để vượt hết 2 cánh bo tròn + tam giác trắng ở ngã ba
+#define JUNC_MAX_ERR      1100    // |lastError| lớn hơn mức này thì bỏ qua (chống nhiễu)
 #define JUNC_CREEP_MS      120    // nhích từ lúc phanh đến khi trục bánh trùng tâm ngã rẽ (PHẢI CHỈNH)
 #define JUNC_CLEAR_MAX_MS  400    // đi thẳng qua ngã rẽ tối đa
-#define JUNC_TURN_MIN_MS    70    // thời gian xoay tối thiểu để rời hẳn line cũ trước khi bắt line mới
+#define JUNC_TURN_MIN_MS   110    // thời gian xoay tối thiểu để rời hẳn line cũ trước khi bắt line mới
 #define JUNC_TURN_MAX_MS  1500    // xoay tối đa trước khi bỏ cuộc
 #define GAP_STRAIGHT_MS    130    // mất line: đi thẳng vượt đoạn đứt trước khi quay tìm
 #define SEARCH_MAX_MS     1800    // tổng thời gian tìm line trước khi bỏ cuộc
-#define U_CREEP_MS         150    // cua chữ U: tiến vào giữa đáy chữ U trước khi xoay
+#define U_CREEP_MS         120    // cua chữ U: tiến vào giữa đáy chữ U trước khi xoay
 #define U_CREEP_SPEED      130    // tốc độ tiến vào giữa đáy chữ U
 #define U_SPIN_SPEED       155    // tốc độ xoay nhảy sang nhánh đối diện
 #define U_SPIN_MIN_MS      140    // thời gian xoay tối thiểu để thoát khỏi mép đáy cũ
 #define U_SPIN_MAX_MS     1000    // thời gian xoay tối đa một chiều tìm nhánh bên cạnh
 #define U_ALIGN_MS          55    // xoay thêm ngắn sau khi mắt giữa chạm vạch để thân xe song song nhánh ra
+
+extern volatile int g_uCreepMs;
+extern volatile int g_uSpinSpeed;
+extern volatile int g_uAlignMs;
 
 // ---------------- 3. ĐIỀU KIỆN DỪNG (tùy chỉnh) ----------------
 bool     JUNCTION_ENABLED      = true;   // false: tắt hẳn xử lý ngã rẽ
@@ -273,12 +277,13 @@ bool recoverLine() {
   if (fabs(errTrend()) > 600.0f) {
     setMotors(U_CREEP_SPEED, U_CREEP_SPEED);
     t0 = millis();
-    while (millis() - t0 < U_CREEP_MS) {
+    while (millis() - t0 < (uint32_t)g_uCreepMs) {
       if (userStopCheck && userStopCheck()) { setMotors(0, 0); return false; }
       delay(5);
     }
 
-    setMotors(dir * U_SPIN_SPEED, -dir * U_SPIN_SPEED);
+    int uSpd = constrain((int)g_uSpinSpeed, 60, 255);
+    setMotors(dir * uSpd, -dir * uSpd);
     t0 = millis();
     uint8_t ok = 0;
     while (millis() - t0 < U_SPIN_MAX_MS && millis() - tLost < limit) {
@@ -287,7 +292,7 @@ bool recoverLine() {
       if (millis() - t0 >= U_SPIN_MIN_MS) {
         ok = (sensorValues[2] >= JUNC_HI) ? (ok + 1) : 0;
         if (ok >= 2) {
-          delay(U_ALIGN_MS);                        // xoay thêm để thân xe quay đủ góc trước khi bật PID
+          delay((uint32_t)g_uAlignMs);                        // xoay thêm để thân xe quay đủ góc trước khi bật PID
           setMotors(0, 0);
           delay(40);
           juncCooldownUntil = millis() + 450;       // tránh mắt bên kích hoạt nhầm ngã rẽ ngay khi vừa nhảy nhánh

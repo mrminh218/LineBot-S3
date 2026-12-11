@@ -66,6 +66,21 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     <label>Thresh <input id="inThr" type="number"></label>
   </div>
   <div class="row">
+    <span style="font-size:12px;color:#4fc3f7;width:100%">Obstacle 90&deg; Bypass:</span>
+    <label>TurnPWM <input id="inObsTPwm" type="number"></label>
+    <label>90&deg;L(ms) <input id="inObs90L" type="number"></label>
+    <label>90&deg;R(ms) <input id="inObs90R" type="number"></label>
+    <label>DrivePWM <input id="inObsDPwm" type="number"></label>
+    <label>Out(ms) <input id="inObsOut" type="number"></label>
+    <label>Pass(ms) <input id="inObsPass" type="number"></label>
+  </div>
+  <div class="row">
+    <span style="font-size:12px;color:#4fc3f7;width:100%">U-Turn Jump:</span>
+    <label>Creep(ms) <input id="inUCreep" type="number"></label>
+    <label>SpinPWM <input id="inUSpin" type="number"></label>
+    <label>Align(ms) <input id="inUAlign" type="number"></label>
+  </div>
+  <div class="row">
     <button onclick="applyParams()">Apply (RAM)</button>
     <button class="btn-ok" onclick="saveParams()">Save NVS</button>
     <span id="msg" style="font-size:12px;color:#ffd54f"></span>
@@ -122,6 +137,15 @@ function loadParams(){
     document.getElementById('inBase').value = d.baseSpeed;
     document.getElementById('inObs').value = d.obstacleCm;
     document.getElementById('inThr').value = d.lineThreshold;
+    if(d.obsTurnPwm !== undefined) document.getElementById('inObsTPwm').value = d.obsTurnPwm;
+    if(d.obsTurn90L !== undefined) document.getElementById('inObs90L').value = d.obsTurn90L;
+    if(d.obsTurn90R !== undefined) document.getElementById('inObs90R').value = d.obsTurn90R;
+    if(d.obsDrivePwm !== undefined) document.getElementById('inObsDPwm').value = d.obsDrivePwm;
+    if(d.obsOutMs !== undefined) document.getElementById('inObsOut').value = d.obsOutMs;
+    if(d.obsPassMs !== undefined) document.getElementById('inObsPass').value = d.obsPassMs;
+    if(d.uCreepMs !== undefined) document.getElementById('inUCreep').value = d.uCreepMs;
+    if(d.uSpinSpd !== undefined) document.getElementById('inUSpin').value = d.uSpinSpd;
+    if(d.uAlignMs !== undefined) document.getElementById('inUAlign').value = d.uAlignMs;
     if(d.route !== undefined) document.getElementById('inRoute').value = d.route;
   });
 }
@@ -133,7 +157,16 @@ function applyParams(){
     Kd: document.getElementById('inKd').value,
     baseSpeed: document.getElementById('inBase').value,
     obstacleCm: document.getElementById('inObs').value,
-    lineThreshold: document.getElementById('inThr').value
+    lineThreshold: document.getElementById('inThr').value,
+    obsTurnPwm: document.getElementById('inObsTPwm').value,
+    obsTurn90L: document.getElementById('inObs90L').value,
+    obsTurn90R: document.getElementById('inObs90R').value,
+    obsDrivePwm: document.getElementById('inObsDPwm').value,
+    obsOutMs: document.getElementById('inObsOut').value,
+    obsPassMs: document.getElementById('inObsPass').value,
+    uCreepMs: document.getElementById('inUCreep').value,
+    uSpinSpd: document.getElementById('inUSpin').value,
+    uAlignMs: document.getElementById('inUAlign').value
   });
   fetch('/api/params', {method:'POST', body}).then(r=>r.text()).then(t=>document.getElementById('msg').textContent=t);
 }

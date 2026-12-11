@@ -38,6 +38,12 @@ extern float integral;
 extern int   lastLineDirection;
 extern bool  wasLost;
 extern volatile int g_obstacleCm;
+extern volatile int g_obsTurnPwm;
+extern volatile int g_obsTurn90LMs;
+extern volatile int g_obsTurn90RMs;
+extern volatile int g_obsDrivePwm;
+extern volatile int g_obsOutMs;
+extern volatile int g_obsPassMs;
 extern volatile RobotState currentState;
 extern float g_lastDistCm;
 extern uint8_t g_obsHits;
@@ -129,9 +135,9 @@ bool obsDelayCheck(uint32_t ms) {
 }
 
 bool obsTurn90(bool toLeft) {
-  uint32_t dur = toLeft ? OBS_TURN90_L_MS : OBS_TURN90_R_MS;
-  setMotors(toLeft ? -OBS_TURN_PWM : OBS_TURN_PWM,
-            toLeft ? OBS_TURN_PWM : -OBS_TURN_PWM);
+  uint32_t dur = (uint32_t)(toLeft ? g_obsTurn90LMs : g_obsTurn90RMs);
+  int tPwm = constrain((int)g_obsTurnPwm, 60, 255);
+  setMotors(toLeft ? -tPwm : tPwm, toLeft ? tPwm : -tPwm);
   if (!obsDelayCheck(dur)) return false;
   setMotors(0, 0);
   return obsDelayCheck(60);
@@ -162,13 +168,13 @@ void avoidObstacle() {
   if (!obsTurn90(goLeft)) return;
 
   // 2. Chạy thẳng ra khỏi line
-  if (!obsDriveMs(OBS_DRIVE_PWM, OBS_OUT_MS)) return;
+  if (!obsDriveMs(g_obsDrivePwm, (uint32_t)g_obsOutMs)) return;
 
   // 3. Quay 90 độ song song với vật cản
   if (!obsTurn90(!goLeft)) return;
 
   // 4. Chạy thẳng song song qua vật cản
-  if (!obsDriveMs(OBS_DRIVE_PWM, OBS_PASS_MS)) return;
+  if (!obsDriveMs(g_obsDrivePwm, (uint32_t)g_obsPassMs)) return;
 
   // 5. Quay 90 độ hướng vuông góc về lại line
   if (!obsTurn90(!goLeft)) return;
@@ -176,7 +182,7 @@ void avoidObstacle() {
   // 6. Chạy thẳng về phía line cho đến khi chạm line
   bool h = false;
   uint32_t ts = millis();
-  setMotors(OBS_DRIVE_PWM, OBS_DRIVE_PWM);
+  setMotors(g_obsDrivePwm, g_obsDrivePwm);
   while (millis() - ts < OBS_RETURN_MAX_MS) {
     if (emergencyStopPressed()) return;
     readLinePosition(h);
@@ -186,9 +192,9 @@ void avoidObstacle() {
   if (!obsDelayCheck(50)) return;
 
   // 7. Xoay 90 độ về lại hướng đi tiếp trên line (dừng sớm nếu mắt giữa bắt trúng line)
-  uint32_t alignMax = (goLeft ? OBS_TURN90_L_MS : OBS_TURN90_R_MS) + 250;
-  setMotors(goLeft ? -OBS_TURN_PWM : OBS_TURN_PWM,
-            goLeft ? OBS_TURN_PWM : -OBS_TURN_PWM);
+  uint32_t alignMax = (uint32_t)(goLeft ? g_obsTurn90LMs : g_obsTurn90RMs) + 250;
+  int aPwm = constrain((int)g_obsTurnPwm, 60, 255);
+  setMotors(goLeft ? -aPwm : aPwm, goLeft ? aPwm : -aPwm);
   ts = millis();
   uint8_t ok = 0;
   while (millis() - ts < (h ? alignMax : 1200)) {
