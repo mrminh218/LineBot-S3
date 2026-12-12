@@ -12,26 +12,31 @@
 // ---------------- 1. PHẦN CỨNG ----------------
 #define SIDE_L_PIN 9
 #define SIDE_R_PIN 10
+bool USE_SIDE_SENSORS  = false;   // false: chỉ dùng 5 mắt QTR-5RC (chống nhiễu nền bạt in)
 bool SIDE_ACTIVE_HIGH  = true;    // true: thấy vạch đen -> chân = HIGH
 bool SWAP_SIDE_SENSORS = false;   // đổi nếu gắn nhầm trái/phải
 
 // ---------------- 2. THÔNG SỐ ----------------
 #define JUNC_HI            600    // mắt chính "chắc chắn là vạch" (nền trắng thật < 120)
+#define PAT_HI             700    // ngưỡng đen đặc của biểu đồ ngã rẽ (s0/s4 hoặc s2,s3,s4)
+#define PAT_CENTER_HI      750    // ngưỡng mắt giữa s2 khi gặp ngã rẽ trái/phải
+#define PAT_LO             400    // ngưỡng khe trắng ở giữa chữ T (tam giác trắng)
 #define BOX_HI             850    // mắt chính coi là đen đặc (ô đích)
-#define JUNC_CONFIRM_MS     35    // mắt bên phải sáng liên tục ngần này ms
-#define JUNC_REARM_MS       30    // cả 2 mắt bên tắt liên tục ngần này ms mới bắt ngã rẽ tiếp
+#define JUNC_CONFIRM_MS     8    // giữ điều kiện ngã rẽ liên tục ngần này ms
+#define JUNC_REARM_MS       30    // thoát hẳn ngã rẽ ngần này ms mới bắt ngã rẽ tiếp
 #define JUNC_COOLDOWN_MS   650    // khóa đủ lâu để vượt hết 2 cánh bo tròn + tam giác trắng ở ngã ba
-#define JUNC_MAX_ERR      1100    // |lastError| lớn hơn mức này thì bỏ qua (chống nhiễu)
-#define JUNC_CREEP_MS      120    // nhích từ lúc phanh đến khi trục bánh trùng tâm ngã rẽ (PHẢI CHỈNH)
+#define JUNC_MAX_ERR      1500    // cho phép bắt ngã rẽ khi s2,s3,s4 cùng đen kéo err lên ~840
+#define JUNC_CREEP_MS      180    // nhích từ lúc phanh đến khi trục bánh trùng tâm ngã rẽ (PHẢI CHỈNH)
 #define JUNC_CLEAR_MAX_MS  400    // đi thẳng qua ngã rẽ tối đa
-#define JUNC_TURN_MIN_MS   110    // thời gian xoay tối thiểu để rời hẳn line cũ trước khi bắt line mới
-#define JUNC_TURN_MAX_MS  1500    // xoay tối đa trước khi bỏ cuộc
+#define JUNC_TURN_SPEED    130    // tốc độ xoay khi rẽ ngã ba/ngã tư (êm hơn TURN_SPEED, tránh quay lố)
+#define JUNC_TURN_MIN_MS    60    // thời gian xoay tối thiểu để rời line cũ (tránh lố nhánh bo 45-60 độ)
+#define JUNC_TURN_MAX_MS   750    // xoay tối đa (~120 độ), tránh quay thành 180 độ về đường cũ
 #define GAP_STRAIGHT_MS    130    // mất line: đi thẳng vượt đoạn đứt trước khi quay tìm
 #define SEARCH_MAX_MS     1800    // tổng thời gian tìm line trước khi bỏ cuộc
 #define U_CREEP_MS         120    // cua chữ U: tiến vào giữa đáy chữ U trước khi xoay
 #define U_CREEP_SPEED      130    // tốc độ tiến vào giữa đáy chữ U
 #define U_SPIN_SPEED       155    // tốc độ xoay nhảy sang nhánh đối diện
-#define U_SPIN_MIN_MS      140    // thời gian xoay tối thiểu để thoát khỏi mép đáy cũ
+#define U_SPIN_MIN_MS       80    // đủ thoát mép cũ nhưng không quay lố qua góc cua 90 độ
 #define U_SPIN_MAX_MS     1000    // thời gian xoay tối đa một chiều tìm nhánh bên cạnh
 #define U_ALIGN_MS          55    // xoay thêm ngắn sau khi mắt giữa chạm vạch để thân xe song song nhánh ra
 
@@ -108,7 +113,51 @@ void sideInit() {
   pinMode(SIDE_R_PIN, INPUT);
 }
 
+// Phân loại hình dạng biểu đồ 5 mắt QTR-5RC:
+// 1. Chữ T tách đôi (tam giác trắng): s0>=700, s4>=700, s2<=400 -> outL=true, outR=true, outSplitT=true
+// 2. Ngã tư / vạch ngang đặc: s0>=700, s4>=700, s2>=700 -> outL=true, outR=true, outSplitT=false
+// 3. Ngã rẽ PHẢI: s2>=750, s3>=700, s4>=700, s0<500 -> outR=true
+// 4. Ngã rẽ TRÁI (đối xứng): s0>=700, s1>=700, s2>=750, s4<500 -> outL=true
+// 5. Khúc cua bình thường -> cả outL, outR đều false (chạy PID bình thường)
+bool lastPatternSplitT = false;
+
+void classifyQtrPattern(bool &outL, bool &outR, bool &outSplitT) {
+  outL = false;
+  outR = false;
+  outSplitT = false;
+
+  bool s0Hi = sensorValues[0] >= 650;
+  bool s4Hi = sensorValues[4] >= 650;
+
+  if (s0Hi && s4Hi && sensorValues[2] <= 420) {
+    outL = true;
+    outR = true;
+    outSplitT = true;
+    return;
+  }
+  if (s0Hi && s4Hi && sensorValues[2] >= 600) {
+    outL = true;
+    outR = true;
+    return;
+  }
+  // Ngã rẽ phải: s2 >= 600 & s4 >= 600 (chống hụt khi xe lệch nhẹ), cho phép nền đối diện s0 < 520 (logs 9 nền tới 485)
+  if (sensorValues[2] >= 500 && sensorValues[4] >= 600 && sensorValues[3] >= 400 && sensorValues[0] < 520) {
+    outR = true;
+    return;
+  }
+  // Ngã rẽ trái đối xứng
+  if (sensorValues[0] >= 600 && sensorValues[2] >= 500 && sensorValues[1] >= 400 && sensorValues[4] < 520) {
+    outL = true;
+    return;
+  }
+}
+
 bool readSide(bool right) {
+  if (!USE_SIDE_SENSORS) {
+    bool pL = false, pR = false, pSplitT = false;
+    classifyQtrPattern(pL, pR, pSplitT);
+    return right ? pR : pL;
+  }
   if (SWAP_SIDE_SENSORS) right = !right;
   int v = digitalRead(right ? SIDE_R_PIN : SIDE_L_PIN);
   return SIDE_ACTIVE_HIGH ? (v == HIGH) : (v == LOW);
@@ -162,6 +211,9 @@ bool junctionDetect() {
   }
   if (!juncSinceActive) { juncSince = millis(); juncSinceActive = true; }
   if (millis() - juncSince >= JUNC_CONFIRM_MS) {
+    bool pL = false, pR = false, pSplitT = false;
+    classifyQtrPattern(pL, pR, pSplitT);
+    lastPatternSplitT = (!USE_SIDE_SENSORS) && pSplitT;
     juncSinceActive = false;
     juncArmed = false;                              // khóa đến khi cả 2 bên trống
     return true;
@@ -172,19 +224,19 @@ bool junctionDetect() {
 // ---------------- 7. XOAY TẠI CHỖ ĐẾN KHI BẮT LẠI LINE ----------------
 bool spinToLine(bool left) {
   bool h = false;
-  setMotors(left ? -TURN_SPEED : TURN_SPEED, left ? TURN_SPEED : -TURN_SPEED);
+  setMotors(left ? -JUNC_TURN_SPEED : JUNC_TURN_SPEED, left ? JUNC_TURN_SPEED : -JUNC_TURN_SPEED);
   uint32_t t0 = millis();
-  while (millis() - t0 < JUNC_TURN_MAX_MS) {        // pha 1
+  while (millis() - t0 < JUNC_TURN_MAX_MS) {        // pha 1: rời khỏi line cũ
     if (userStopCheck && userStopCheck()) { setMotors(0, 0); return false; }
     readLinePosition(h);
     if (millis() - t0 >= JUNC_TURN_MIN_MS && sensorValues[2] < JUNC_HI) break;
   }
   uint8_t ok = 0;
-  while (millis() - t0 < JUNC_TURN_MAX_MS) {        // pha 2
+  while (millis() - t0 < JUNC_TURN_MAX_MS) {        // pha 2: bắt lại nhánh mới
     if (userStopCheck && userStopCheck()) { setMotors(0, 0); return false; }
     readLinePosition(h);
     ok = (sensorValues[2] >= JUNC_HI) ? ok + 1 : 0;
-    if (ok >= 2) { setMotors(0, 0); delay(30); return true; }
+    if (ok >= 2) { setMotors(0, 0); delay(45); return true; }
   }
   setMotors(0, 0);
   return false;
@@ -206,12 +258,13 @@ void handleJunction() {
     seenL |= l;
     seenR |= r;
     creepSamples++;
-    if (l && r && allMainBlack()) boxHits++;
+    if ((USE_SIDE_SENSORS ? (l && r) : true) && allMainBlack()) boxHits++;
   }
   setMotors(0, 0);
   delay(40);
   readLinePosition(h);
-  bool seenS = straightSeen();
+  bool seenS = lastPatternSplitT ? false : straightSeen();
+  lastPatternSplitT = false;
   bool hasAnyLine = anyMainLine();
 
   // Ô đen đích: đạt >= 70% mẫu đen đặc cả 7 mắt trong pha nhích (chịu được sai lệch ở mép vào, không nhầm vạch ngang ngã tư)

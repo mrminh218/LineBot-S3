@@ -229,6 +229,9 @@ void avoidObstacle() {
 bool obstacleCheck() {
   static uint32_t lastPing = 0;
 
+  // Đang cua gắt thì bỏ qua pulseIn(5800) để không làm khựng vòng lặp PID (~900Hz mượt)
+  if (fabs(lastError) > 450) return false;
+
   if (millis() - lastPing < 25) return false;
   lastPing = millis();
 

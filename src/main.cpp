@@ -13,7 +13,7 @@
 
 // Cảm biến QTR-5RC (Từ Trái -> Phải)
 const uint8_t SENSOR_PINS[5] = {4, 5, 6, 7, 8};
-#define QTR_TIMEOUT_US 1500
+#define QTR_TIMEOUT_US 1100
 
 // Nút nhấn & LED báo trạng thái trên ESP32-S3
 #define BTN_MODE_PIN 14
@@ -45,7 +45,7 @@ int MAX_SPEED = 255;  // Tốc độ tối đa cho bánh ngoài khi cua
 int TURN_SPEED = 160; // Tốc độ xoay tìm line khi bị mất dấu hoàn toàn
 
 // Hệ số PID (Cần tinh chỉnh thực tế theo độ nặng khung xe & điện áp pin)
-volatile float Kp = 0.120; // Độ nhạy bẻ lái theo mức độ lệch (Core 0 <-> Core 1)
+volatile float Kp = 0.130; // Độ nhạy bẻ lái theo mức độ lệch (Core 0 <-> Core 1)
 volatile float Kd = 0.800; // Lực hãm chống văng đuôi khi vào cua gắt (Core 0 <-> Core 1)
 volatile float Ki = 0.000; // Thường để 0 với xe dò line tốc độ trung bình (Core 0 <-> Core 1)
 
@@ -56,7 +56,7 @@ const bool LINE_IS_BLACK = true; // true: vạch đen nền trắng | false: v�
 // ================================================================
 // 3. BIẾN TOÀN CỤC
 // ================================================================
-uint16_t sensorMin[5] = {1500, 1500, 1500, 1500, 1500};
+uint16_t sensorMin[5] = {1100, 1100, 1100, 1100, 1100};
 uint16_t sensorMax[5] = {0, 0, 0, 0, 0};
 uint16_t sensorValues[5];
 extern float speedScale;
@@ -141,8 +141,9 @@ void nvsLoadParams() {
     for (int i = 0; i < 5; i++) {
       snprintf(kMin, sizeof(kMin), "cmin%d", i);
       snprintf(kMax, sizeof(kMax), "cmax%d", i);
-      uint16_t mn = g_prefs.getUShort(kMin, 1500);
+      uint16_t mn = g_prefs.getUShort(kMin, QTR_TIMEOUT_US);
       uint16_t mx = g_prefs.getUShort(kMax, 0);
+      if (mx > QTR_TIMEOUT_US) mx = QTR_TIMEOUT_US;
       if (mx <= mn) valid = false;
       sensorMin[i] = mn;
       sensorMax[i] = mx;
@@ -325,7 +326,7 @@ int readLinePosition(bool &hasLine) {
     }
 
     // Lọc nhiễu nền nhỏ hơn 50
-    if (norm > 80) {
+    if (norm > 230) {
       // Trọng số các mắt từ trái sang phải: -2000, -1000, 0, +1000, +2000
       int weight = (i - 2) * 1000;
       weightedSum += (long)norm * weight;
@@ -491,7 +492,7 @@ void followLine() {
 
   float correction = (Kp * error) + (Ki * integral) + (Kd * derivative);
 
-  int dynamicBase = BASE_SPEED - (abs(position) / 6);
+  int dynamicBase = BASE_SPEED - (abs(position) / 5);
   dynamicBase = constrain(dynamicBase, 35, BASE_SPEED);
   if (millis() < g_recoverSlowUntil && dynamicBase > 60) dynamicBase = 60; // hãm nhẹ sau khi vừa bắt lại line chéo góc
   dynamicBase = (int)(dynamicBase * speedScale);
@@ -518,7 +519,7 @@ void followLine() {
 void handleCalibrate() {
   // LED XANH DƯƠNG: hiệu chuẩn cảm biến và lưu NVS
   neopixelWrite(RGB_PIN, 0, 0, 40);
-  for (int i = 0; i < 5; i++) { sensorMin[i] = 1500; sensorMax[i] = 0; }
+  for (int i = 0; i < 5; i++) { sensorMin[i] = QTR_TIMEOUT_US; sensorMax[i] = 0; }
   Serial.println("Dang hieu chuan QTR-5RC... Hay dua cam bien quet qua vach den!");
   calibrateSensors();
   nvsSaveCalibration();
@@ -615,7 +616,7 @@ void handleLineFollow() {
   if (obstacleCheck()) return;
 
   if (runStopCheck()) return;                           // điều kiện dừng tùy chỉnh
-  if (junctionDetect()) { handleJunction(); return; }   // ngã rẽ / góc cua gắt (blocking như né vật cản)
+  if (junctionDetect()) { handleJunction(); if (lastLineDirection != 0) g_recoverSlowUntil = millis() + 400; return; }   // ngã rẽ / góc cua gắt (blocking như né vật cản)
 
   followLine();
   if (!wasLost) errHistPush(lastError);
