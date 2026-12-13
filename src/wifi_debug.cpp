@@ -12,14 +12,25 @@ extern volatile uint16_t LINE_THRESHOLD;
 extern volatile int g_obstacleCm;
 extern volatile int g_obsTurnPwm, g_obsTurn90LMs, g_obsTurn90RMs;
 extern volatile int g_obsDrivePwm, g_obsOutMs, g_obsPassMs;
-extern volatile int g_uCreepMs, g_uSpinSpeed, g_uAlignMs;
+extern volatile int g_uCreepMs, g_uSpinSpeed, g_uAlignMs, g_juncCreepMs;
+extern volatile int g_obsRetMaxMs, g_obsCrossMs;
+extern volatile int g_juncTurnSpd, g_juncTurnMinMs, g_juncTurnMaxMs, g_juncCooldownMs, g_gapStraightMs;
+extern volatile int g_obsOutPwm, g_obsPassPwm, g_obsRetPwm, g_obsTurnParMs, g_obsTurnInMs, g_obsAlignMaxMs;
+extern volatile int g_manPwmL, g_manPwmR;
+extern volatile uint32_t g_manUntil;
+extern volatile bool g_manualCalActive;
+extern uint16_t sensorMin[5], sensorMax[5];
+extern volatile bool LINE_IS_BLACK;
 extern volatile RobotState currentState;
 
 extern void recalcDerivedParams();
-extern void nvsSaveParams();
+extern void requestNvsSave();
+extern void requestCalSave();
 extern void requestStateChange(RobotState newState);
 extern void getRouteCStr(char* out, size_t maxLen);
 extern void setRouteCStr(const char* s);
+extern void getObsRouteCStr(char* out, size_t maxLen);
+extern void setObsRouteCStr(const char* s);
 
 static AsyncWebServer server(80);
 static AsyncWebSocket ws("/ws");
@@ -105,6 +116,24 @@ void wifi_debugInit() {
         doc["uCreepMs"] = g_uCreepMs;
         doc["uSpinSpd"] = g_uSpinSpeed;
         doc["uAlignMs"] = g_uAlignMs;
+        doc["juncCreepMs"] = g_juncCreepMs;
+        doc["lineIsBlack"] = LINE_IS_BLACK ? 1 : 0;
+        doc["obsRetMax"] = g_obsRetMaxMs;
+        doc["obsCrossMs"] = g_obsCrossMs;
+        doc["juncTurnSpd"] = g_juncTurnSpd;
+        doc["juncTurnMin"] = g_juncTurnMinMs;
+        doc["juncTurnMax"] = g_juncTurnMaxMs;
+        doc["juncCooldown"] = g_juncCooldownMs;
+        doc["gapStraight"] = g_gapStraightMs;
+        doc["obsOutPwm"] = g_obsOutPwm;
+        doc["obsPassPwm"] = g_obsPassPwm;
+        doc["obsRetPwm"] = g_obsRetPwm;
+        doc["obsTurnPar"] = g_obsTurnParMs;
+        doc["obsTurnIn"] = g_obsTurnInMs;
+        doc["obsAlignMax"] = g_obsAlignMaxMs;
+        char obsBuf[24];
+        getObsRouteCStr(obsBuf, sizeof(obsBuf));
+        doc["obsRoute"] = obsBuf;
         char routeBuf[40];
         getRouteCStr(routeBuf, sizeof(routeBuf));
         doc["route"] = routeBuf;
@@ -129,6 +158,22 @@ void wifi_debugInit() {
         if (req->hasParam("uCreepMs", true)) g_uCreepMs = req->getParam("uCreepMs", true)->value().toInt();
         if (req->hasParam("uSpinSpd", true)) g_uSpinSpeed = req->getParam("uSpinSpd", true)->value().toInt();
         if (req->hasParam("uAlignMs", true)) g_uAlignMs = req->getParam("uAlignMs", true)->value().toInt();
+        if (req->hasParam("juncCreepMs", true)) g_juncCreepMs = constrain(req->getParam("juncCreepMs", true)->value().toInt(), 0, 1000);
+        if (req->hasParam("lineIsBlack", true)) LINE_IS_BLACK = (req->getParam("lineIsBlack", true)->value().toInt() != 0);
+        if (req->hasParam("obsRetMax", true)) g_obsRetMaxMs = constrain(req->getParam("obsRetMax", true)->value().toInt(), 200, 5000);
+        if (req->hasParam("obsCrossMs", true)) g_obsCrossMs = constrain(req->getParam("obsCrossMs", true)->value().toInt(), 0, 1000);
+        if (req->hasParam("juncTurnSpd", true)) g_juncTurnSpd = constrain(req->getParam("juncTurnSpd", true)->value().toInt(), 60, 255);
+        if (req->hasParam("juncTurnMin", true)) g_juncTurnMinMs = constrain(req->getParam("juncTurnMin", true)->value().toInt(), 20, 1000);
+        if (req->hasParam("juncTurnMax", true)) g_juncTurnMaxMs = constrain(req->getParam("juncTurnMax", true)->value().toInt(), 150, 2000);
+        if (req->hasParam("juncCooldown", true)) g_juncCooldownMs = constrain(req->getParam("juncCooldown", true)->value().toInt(), 50, 2000);
+        if (req->hasParam("gapStraight", true)) g_gapStraightMs = constrain(req->getParam("gapStraight", true)->value().toInt(), 0, 1000);
+        if (req->hasParam("obsOutPwm", true)) g_obsOutPwm = constrain(req->getParam("obsOutPwm", true)->value().toInt(), 60, 255);
+        if (req->hasParam("obsPassPwm", true)) g_obsPassPwm = constrain(req->getParam("obsPassPwm", true)->value().toInt(), 60, 255);
+        if (req->hasParam("obsRetPwm", true)) g_obsRetPwm = constrain(req->getParam("obsRetPwm", true)->value().toInt(), 60, 255);
+        if (req->hasParam("obsTurnPar", true)) g_obsTurnParMs = constrain(req->getParam("obsTurnPar", true)->value().toInt(), 0, 1500);
+        if (req->hasParam("obsTurnIn", true)) g_obsTurnInMs = constrain(req->getParam("obsTurnIn", true)->value().toInt(), 0, 1500);
+        if (req->hasParam("obsAlignMax", true)) g_obsAlignMaxMs = constrain(req->getParam("obsAlignMax", true)->value().toInt(), 0, 2000);
+        if (req->hasParam("obsRoute", true)) setObsRouteCStr(req->getParam("obsRoute", true)->value().c_str());
         recalcDerivedParams();
         Serial.println("[Web] Parameters applied");
         req->send(200, "text/plain", "Applied to RAM");
@@ -148,15 +193,51 @@ void wifi_debugInit() {
     });
 
     server.on("/api/params/save", HTTP_POST, [](AsyncWebServerRequest* req) {
-        nvsSaveParams();
-        Serial.println("[Web] Parameters saved to NVS");
+        requestNvsSave();
+        Serial.println("[Web] Scheduled NVS save");
         req->send(200, "text/plain", "Saved to NVS");
+    });
+
+    server.on("/api/manual", HTTP_POST, [](AsyncWebServerRequest* req) {
+        int l = req->hasParam("l", true) ? req->getParam("l", true)->value().toInt() : 0;
+        int r = req->hasParam("r", true) ? req->getParam("r", true)->value().toInt() : 0;
+        int dur = req->hasParam("dur", true) ? req->getParam("dur", true)->value().toInt() : 400;
+        g_manPwmL = constrain(l, -255, 255);
+        g_manPwmR = constrain(r, -255, 255);
+        g_manUntil = (dur > 0 && (l != 0 || r != 0)) ? (millis() + (uint32_t)constrain(dur, 50, 3000)) : 0;
+        if (currentState != ROBOT_MANUAL) requestStateChange(ROBOT_MANUAL);
+        req->send(200, "text/plain", "OK");
+    });
+
+    server.on("/api/manual/cal", HTTP_POST, [](AsyncWebServerRequest* req) {
+        String cmd = req->hasParam("cmd", true) ? req->getParam("cmd", true)->value() : "";
+        if (cmd == "start") {
+            for (int i = 0; i < 5; i++) { sensorMin[i] = 1100; sensorMax[i] = 0; }
+            g_manualCalActive = true;
+            requestStateChange(ROBOT_MANUAL);
+            req->send(200, "text/plain", "Manual Cal Started: drive across line!");
+        } else if (cmd == "save") {
+            g_manualCalActive = false;
+            g_manUntil = 0; g_manPwmL = 0; g_manPwmR = 0;
+            requestCalSave();
+            requestStateChange(ROBOT_STANDBY);
+            char buf[128];
+            snprintf(buf, sizeof(buf), "Saved Cal! Min[%u,%u,%u,%u,%u] Max[%u,%u,%u,%u,%u]",
+                sensorMin[0],sensorMin[1],sensorMin[2],sensorMin[3],sensorMin[4],
+                sensorMax[0],sensorMax[1],sensorMax[2],sensorMax[3],sensorMax[4]);
+            req->send(200, "text/plain", buf);
+        } else {
+            g_manualCalActive = false;
+            g_manUntil = 0; g_manPwmL = 0; g_manPwmR = 0;
+            requestStateChange(ROBOT_STANDBY);
+            req->send(200, "text/plain", "Manual exited");
+        }
     });
 
     server.on("/api/state", HTTP_POST, [](AsyncWebServerRequest* req) {
         if (req->hasParam("state", true)) {
             int st = req->getParam("state", true)->value().toInt();
-            if (st >= ROBOT_STANDBY && st <= ROBOT_OBSTACLE_AVOID) {
+            if (st >= ROBOT_STANDBY && st <= ROBOT_MANUAL) {
                 requestStateChange((RobotState)st);
                 Serial.printf("[Web] State requested: %d\n", st);
             }

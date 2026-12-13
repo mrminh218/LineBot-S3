@@ -14,7 +14,8 @@ enum RobotState {
   ROBOT_STANDBY = 0,        // LED yellow: waiting for button
   ROBOT_CALIBRATING = 1,    // LED blue: calibrating sensors
   ROBOT_LINE_FOLLOW = 2,    // LED green: line following
-  ROBOT_OBSTACLE_AVOID = 3  // LED magenta: obstacle avoidance
+  ROBOT_OBSTACLE_AVOID = 3, // LED magenta: obstacle avoidance
+  ROBOT_MANUAL = 4          // LED cyan: manual drive & quick calibrate
 };
 
 // Drive events detected by the event logger observer

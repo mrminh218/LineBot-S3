@@ -44,6 +44,18 @@ extern volatile int g_obsTurn90RMs;
 extern volatile int g_obsDrivePwm;
 extern volatile int g_obsOutMs;
 extern volatile int g_obsPassMs;
+extern volatile int g_obsRetMaxMs;
+extern volatile int g_obsCrossMs;
+extern volatile int g_obsOutPwm;
+extern volatile int g_obsPassPwm;
+extern volatile int g_obsRetPwm;
+extern volatile int g_obsTurnParMs;
+extern volatile int g_obsTurnInMs;
+extern volatile int g_obsAlignMaxMs;
+extern char g_obsRoute[24];
+extern uint8_t g_obsAvoidIdx;
+extern volatile int g_obsRetMaxMs;
+extern volatile int g_obsCrossMs;
 extern volatile RobotState currentState;
 extern float g_lastDistCm;
 extern uint8_t g_obsHits;
@@ -134,13 +146,23 @@ bool obsDelayCheck(uint32_t ms) {
   return true;
 }
 
-bool obsTurn90(bool toLeft) {
-  uint32_t dur = (uint32_t)(toLeft ? g_obsTurn90LMs : g_obsTurn90RMs);
+bool obsTurnStage(bool toLeft, int overrideMs = 0) {
+  uint32_t dur = (overrideMs > 0) ? (uint32_t)overrideMs : (uint32_t)(toLeft ? g_obsTurn90LMs : g_obsTurn90RMs);
   int tPwm = constrain((int)g_obsTurnPwm, 60, 255);
   setMotors(toLeft ? -tPwm : tPwm, toLeft ? tPwm : -tPwm);
   if (!obsDelayCheck(dur)) return false;
   setMotors(0, 0);
   return obsDelayCheck(60);
+}
+bool obsTurn90(bool toLeft) { return obsTurnStage(toLeft, 0); }
+
+char getCurrentObsAction() {
+  size_t len = strlen(g_obsRoute);
+  if (len == 0) return 'A';
+  size_t idx = (g_obsAvoidIdx < len) ? g_obsAvoidIdx : (len - 1);
+  char c = toupper((unsigned char)g_obsRoute[idx]);
+  if (c == 'L' || c == 'R' || c == 'N' || c == 'A') return c;
+  return 'A';
 }
 
 bool obsDriveMs(int pwm, uint32_t ms) {
@@ -154,45 +176,62 @@ void avoidObstacle() {
   brakeHard();
   neopixelWrite(RGB_PIN, 40, 0, 40);
 
-  // Chọn hướng né thoáng hơn (Trái / Phải)
-  float dl = sweepClearScore(115, SERVO_LEFT);
-  float dr = sweepClearScore(65,  SERVO_RIGHT);
-  Serial.printf("do thoang: trai=%.1f phai=%.1f -> chon %s\n",
-                dl, dr, (dl >= dr) ? "TRAI" : "PHAI");
-  bool goLeft = (dl >= dr);
+  char obsAct = getCurrentObsAction();
+  g_obsAvoidIdx++;
+  bool goLeft = true;
+  if (obsAct == 'L') {
+    goLeft = true;
+    Serial.println(">>> NE VAT CAN theo lo trinh: TRAI (L)");
+  } else if (obsAct == 'R') {
+    goLeft = false;
+    Serial.println(">>> NE VAT CAN theo lo trinh: PHAI (R)");
+  } else {
+    float dl = sweepClearScore(115, SERVO_LEFT);
+    float dr = sweepClearScore(65,  SERVO_RIGHT);
+    Serial.printf("do thoang: trai=%.1f phai=%.1f -> chon %s\n",
+                  dl, dr, (dl >= dr) ? "TRAI" : "PHAI");
+    goLeft = (dl >= dr);
+  }
 
   servoWrite(SERVO_CENTER);
   if (!obsDelayCheck(120)) return;
 
   // 1. Quay 90 độ ra khỏi line
-  if (!obsTurn90(goLeft)) return;
+  if (!obsTurnStage(goLeft, 0)) return;
 
   // 2. Chạy thẳng ra khỏi line
-  if (!obsDriveMs(g_obsDrivePwm, (uint32_t)g_obsOutMs)) return;
+  int outPwm = constrain((int)g_obsOutPwm, 60, 255);
+  if (!obsDriveMs(outPwm, (uint32_t)g_obsOutMs)) return;
 
   // 3. Quay 90 độ song song với vật cản
-  if (!obsTurn90(!goLeft)) return;
+  if (!obsTurnStage(!goLeft, g_obsTurnParMs)) return;
 
   // 4. Chạy thẳng song song qua vật cản
-  if (!obsDriveMs(g_obsDrivePwm, (uint32_t)g_obsPassMs)) return;
+  int passPwm = constrain((int)g_obsPassPwm, 60, 255);
+  if (!obsDriveMs(passPwm, (uint32_t)g_obsPassMs)) return;
 
   // 5. Quay 90 độ hướng vuông góc về lại line
-  if (!obsTurn90(!goLeft)) return;
+  if (!obsTurnStage(!goLeft, g_obsTurnInMs)) return;
 
   // 6. Chạy thẳng về phía line cho đến khi chạm line
+  int retPwm = constrain((int)g_obsRetPwm, 60, 255);
   bool h = false;
   uint32_t ts = millis();
-  setMotors(g_obsDrivePwm, g_obsDrivePwm);
-  while (millis() - ts < OBS_RETURN_MAX_MS) {
+  setMotors(retPwm, retPwm);
+  while (millis() - ts < (uint32_t)g_obsRetMaxMs) {
     if (emergencyStopPressed()) return;
     readLinePosition(h);
     if (h) break;
   }
   setMotors(0, 0);
+  if (h) {
+    int crossMs = (g_obsCrossMs > 0) ? (int)g_obsCrossMs : constrain(33000 / max(retPwm, 80), 90, 350);
+    if (!obsDriveMs(retPwm, (uint32_t)crossMs)) return;
+  }
   if (!obsDelayCheck(50)) return;
 
   // 7. Xoay 90 độ về lại hướng đi tiếp trên line (dừng sớm nếu mắt giữa bắt trúng line)
-  uint32_t alignMax = (uint32_t)(goLeft ? g_obsTurn90LMs : g_obsTurn90RMs) + 250;
+  uint32_t alignMax = (g_obsAlignMaxMs > 0) ? (uint32_t)g_obsAlignMaxMs : ((uint32_t)(goLeft ? g_obsTurn90LMs : g_obsTurn90RMs) + 250);
   int aPwm = constrain((int)g_obsTurnPwm, 60, 255);
   setMotors(goLeft ? -aPwm : aPwm, goLeft ? aPwm : -aPwm);
   ts = millis();
@@ -229,6 +268,13 @@ void avoidObstacle() {
 bool obstacleCheck() {
   static uint32_t lastPing = 0;
 
+  // Tắt hoàn toàn né vật cản khi g_obstacleCm <= 0
+  if (g_obstacleCm <= 0) {
+    speedScale = 1.0f;
+    g_obsHits = 0;
+    return false;
+  }
+
   // Đang cua gắt thì bỏ qua pulseIn(5800) để không làm khựng vòng lặp PID (~900Hz mượt)
   if (fabs(lastError) > 450) return false;
 
@@ -239,8 +285,8 @@ bool obstacleCheck() {
   g_lastDistCm = d;
 
   // Giảm tốc dần từ 60cm xuống g_obstacleCm (còn 50% tốc độ)
-  if (d < 60) {
-    speedScale = 0.5f + 0.5f * (d - g_obstacleCm) / (60.0f - g_obstacleCm);
+  if (d < 60 && d < 900) {
+    speedScale = 0.5f + 0.5f * (d - g_obstacleCm) / max(60.0f - g_obstacleCm, 1.0f);
     speedScale = constrain(speedScale, 0.5f, 1.0f);
   } else {
     speedScale = 1.0f;
@@ -255,8 +301,15 @@ bool obstacleCheck() {
   else if (g_obsHits > 0) g_obsHits--;
 
   bool sharpTurn = fabs(lastError) > 1800;
-  if ((g_obsHits >= 2 && !sharpTurn) || (d < 12 && !sharpTurn)) {
+  int hardDist = min(12, (int)g_obstacleCm);
+  if ((g_obsHits >= 2 && !sharpTurn) || (d < hardDist && !sharpTurn)) {
     g_obsHits = 0;
+    if (getCurrentObsAction() == 'N') {
+      g_obsAvoidIdx++;
+      noAvoidUntil = millis() + 2000;
+      Serial.printf(">>> BO QUA VAT CAN (N) d=%.1f\n", d);
+      return false;
+    }
     Serial.printf(">>> NE VAT CAN d=%.1f\n", d);
     currentState = ROBOT_OBSTACLE_AVOID;
     return true;

@@ -20,7 +20,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   .bar-wrap{flex:1;display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end}
   .bar{width:100%;background:#00e676;transition:height 0.06s}
   .bar-lbl{font-size:11px;margin-top:4px;color:#aaa}
-  input{width:70px;background:#2a2a2a;color:#fff;border:1px solid #444;padding:5px;border-radius:4px}
+  input,select{width:70px;background:#2a2a2a;color:#fff;border:1px solid #444;padding:5px;border-radius:4px}
   button{background:#0288d1;color:#fff;border:none;padding:7px 12px;border-radius:4px;cursor:pointer;font-weight:bold}
   button:active{opacity:0.8}
   .btn-warn{background:#f57c00} .btn-ok{background:#388e3c} .btn-del{background:#d32f2f}
@@ -64,21 +64,40 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     <label>Base <input id="inBase" type="number"></label>
     <label>Obs(cm) <input id="inObs" type="number"></label>
     <label>Thresh <input id="inThr" type="number"></label>
+    <label>Line <select id="inLineBlk" style="width:95px"><option value="1">Đen (Black)</option><option value="0">Trắng (White)</option></select></label>
   </div>
   <div class="row">
-    <span style="font-size:12px;color:#4fc3f7;width:100%">Obstacle 90&deg; Bypass:</span>
+    <span style="font-size:12px;color:#4fc3f7;width:100%">Obstacle 90&deg; Bypass (ObsRoute: A=Auto, L=Trái, R=Phải, N=Không né):</span>
+    <label>ObsRoute <input id="inObsRoute" type="text" style="width:75px;text-transform:uppercase" placeholder="ALRN"></label>
     <label>TurnPWM <input id="inObsTPwm" type="number"></label>
     <label>90&deg;L(ms) <input id="inObs90L" type="number"></label>
     <label>90&deg;R(ms) <input id="inObs90R" type="number"></label>
-    <label>DrivePWM <input id="inObsDPwm" type="number"></label>
+    <label>TurnPar(ms,0=auto) <input id="inObsTPar" type="number"></label>
+    <label>TurnIn(ms,0=auto) <input id="inObsTIn" type="number"></label>
+    <label>OutPWM <input id="inObsOPwm" type="number"></label>
     <label>Out(ms) <input id="inObsOut" type="number"></label>
+    <label>PassPWM <input id="inObsPPwm" type="number"></label>
     <label>Pass(ms) <input id="inObsPass" type="number"></label>
+    <label>RetPWM <input id="inObsRPwm" type="number"></label>
+    <label>RetMax(ms) <input id="inObsRetMax" type="number"></label>
+    <label>Cross(ms,0=auto) <input id="inObsCross" type="number"></label>
+    <label>AlignMax(ms,0=auto) <input id="inObsAMax" type="number"></label>
+    <input id="inObsDPwm" type="hidden">
   </div>
   <div class="row">
     <span style="font-size:12px;color:#4fc3f7;width:100%">U-Turn Jump:</span>
     <label>Creep(ms) <input id="inUCreep" type="number"></label>
     <label>SpinPWM <input id="inUSpin" type="number"></label>
     <label>Align(ms) <input id="inUAlign" type="number"></label>
+    <label>JuncCreep(ms) <input id="inJCreep" type="number"></label>
+  </div>
+  <div class="row">
+    <span style="font-size:12px;color:#4fc3f7;width:100%">Junction &amp; Turn:</span>
+    <label>TurnPWM <input id="inJTurnSpd" type="number"></label>
+    <label>TurnMin(ms) <input id="inJTurnMin" type="number"></label>
+    <label>TurnMax(ms) <input id="inJTurnMax" type="number"></label>
+    <label>Cooldown(ms) <input id="inJCooldown" type="number"></label>
+    <label>Gap(ms) <input id="inGapStr" type="number"></label>
   </div>
   <div class="row">
     <button onclick="applyParams()">Apply (RAM)</button>
@@ -88,7 +107,25 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 </div>
 
 <div class="card">
-  <h3>3. Event Logs (RAM Ring Buffer)</h3>
+  <h3>3. Manual Control &amp; Quick Calibrate (Thay pin)</h3>
+  <div class="row">
+    <label>ManualPWM <input id="inManPwm" type="number" value="140"></label>
+    <button onclick="manMove(1,1)">&#9650; Tiến</button>
+    <button onclick="manMove(-1,-1)">&#9660; Lùi</button>
+    <button onclick="manMove(-1,1)">&#9664; Trái</button>
+    <button onclick="manMove(1,-1)">&#9654; Phải</button>
+    <button class="btn-warn" onclick="manStop()">Dừng</button>
+  </div>
+  <div class="row">
+    <button onclick="manCal('start')">1. Start Read Cal</button>
+    <button class="btn-ok" onclick="manCal('save')">2. Save Cal (NVS)</button>
+    <button class="btn-del" onclick="manCal('cancel')">Thoát Manual</button>
+    <span id="calMsg" style="font-size:12px;color:#80cbc4"></span>
+  </div>
+</div>
+
+<div class="card">
+  <h3>4. Event Logs (RAM Ring Buffer)</h3>
   <div class="row">
     <button onclick="location.href='/api/logs/download'">Download CSV</button>
     <button class="btn-del" onclick="clearLogs()">Clear Logs</button>
@@ -96,7 +133,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 </div>
 
 <script>
-const STATES = ['STANDBY','CALIBRATE','LINE_FOLLOW','OBSTACLE_AVOID'];
+const STATES = ['STANDBY','CALIBRATE','LINE_FOLLOW','OBSTACLE_AVOID','MANUAL'];
 const EVENTS = ['NONE','TURN_LEFT','TURN_RIGHT','JUNCTION_T','CROSSROAD','LINE_LOST','AVOID_START','AVOID_END','JUNC_DETECTED','ROUTE_STOP'];
 let lastSeq = 0;
 
@@ -146,6 +183,22 @@ function loadParams(){
     if(d.uCreepMs !== undefined) document.getElementById('inUCreep').value = d.uCreepMs;
     if(d.uSpinSpd !== undefined) document.getElementById('inUSpin').value = d.uSpinSpd;
     if(d.uAlignMs !== undefined) document.getElementById('inUAlign').value = d.uAlignMs;
+    if(d.juncCreepMs !== undefined) document.getElementById('inJCreep').value = d.juncCreepMs;
+    if(d.lineIsBlack !== undefined) document.getElementById('inLineBlk').value = String(d.lineIsBlack);
+    if(d.obsRetMax !== undefined) document.getElementById('inObsRetMax').value = d.obsRetMax;
+    if(d.obsCrossMs !== undefined) document.getElementById('inObsCross').value = d.obsCrossMs;
+    if(d.juncTurnSpd !== undefined) document.getElementById('inJTurnSpd').value = d.juncTurnSpd;
+    if(d.juncTurnMin !== undefined) document.getElementById('inJTurnMin').value = d.juncTurnMin;
+    if(d.juncTurnMax !== undefined) document.getElementById('inJTurnMax').value = d.juncTurnMax;
+    if(d.juncCooldown !== undefined) document.getElementById('inJCooldown').value = d.juncCooldown;
+    if(d.gapStraight !== undefined) document.getElementById('inGapStr').value = d.gapStraight;
+    if(d.obsOutPwm !== undefined) document.getElementById('inObsOPwm').value = d.obsOutPwm;
+    if(d.obsPassPwm !== undefined) document.getElementById('inObsPPwm').value = d.obsPassPwm;
+    if(d.obsRetPwm !== undefined) document.getElementById('inObsRPwm').value = d.obsRetPwm;
+    if(d.obsTurnPar !== undefined) document.getElementById('inObsTPar').value = d.obsTurnPar;
+    if(d.obsTurnIn !== undefined) document.getElementById('inObsTIn').value = d.obsTurnIn;
+    if(d.obsAlignMax !== undefined) document.getElementById('inObsAMax').value = d.obsAlignMax;
+    if(d.obsRoute !== undefined) document.getElementById('inObsRoute').value = d.obsRoute;
     if(d.route !== undefined) document.getElementById('inRoute').value = d.route;
   });
 }
@@ -161,23 +214,53 @@ function applyParams(){
     obsTurnPwm: document.getElementById('inObsTPwm').value,
     obsTurn90L: document.getElementById('inObs90L').value,
     obsTurn90R: document.getElementById('inObs90R').value,
-    obsDrivePwm: document.getElementById('inObsDPwm').value,
+    obsDrivePwm: document.getElementById('inObsOPwm').value,
+    obsOutPwm: document.getElementById('inObsOPwm').value,
+    obsPassPwm: document.getElementById('inObsPPwm').value,
+    obsRetPwm: document.getElementById('inObsRPwm').value,
+    obsTurnPar: document.getElementById('inObsTPar').value,
+    obsTurnIn: document.getElementById('inObsTIn').value,
+    obsAlignMax: document.getElementById('inObsAMax').value,
+    obsRoute: document.getElementById('inObsRoute').value,
     obsOutMs: document.getElementById('inObsOut').value,
     obsPassMs: document.getElementById('inObsPass').value,
     uCreepMs: document.getElementById('inUCreep').value,
     uSpinSpd: document.getElementById('inUSpin').value,
-    uAlignMs: document.getElementById('inUAlign').value
+    uAlignMs: document.getElementById('inUAlign').value,
+    juncCreepMs: document.getElementById('inJCreep').value,
+    lineIsBlack: document.getElementById('inLineBlk').value,
+    obsRetMax: document.getElementById('inObsRetMax').value,
+    obsCrossMs: document.getElementById('inObsCross').value,
+    juncTurnSpd: document.getElementById('inJTurnSpd').value,
+    juncTurnMin: document.getElementById('inJTurnMin').value,
+    juncTurnMax: document.getElementById('inJTurnMax').value,
+    juncCooldown: document.getElementById('inJCooldown').value,
+    gapStraight: document.getElementById('inGapStr').value
   });
-  fetch('/api/params', {method:'POST', body}).then(r=>r.text()).then(t=>document.getElementById('msg').textContent=t);
+  return fetch('/api/params', {method:'POST', body}).then(r=>r.text()).then(t=>document.getElementById('msg').textContent=t);
 }
 
 function applyRoute(){
   const body = new URLSearchParams({ route: document.getElementById('inRoute').value });
-  fetch('/api/route', {method:'POST', body}).then(r=>r.text()).then(t=>document.getElementById('msg').textContent=t);
+  return fetch('/api/route', {method:'POST', body}).then(r=>r.text()).then(t=>document.getElementById('msg').textContent=t);
 }
 
-function saveParams(){
-  fetch('/api/params/save', {method:'POST'}).then(r=>r.text()).then(t=>document.getElementById('msg').textContent=t);
+async function saveParams(){
+  await applyParams();
+  await applyRoute();
+  const t = await fetch('/api/params/save', {method:'POST'}).then(r=>r.text());
+  document.getElementById('msg').textContent = t;
+}
+
+function manMove(dl, dr){
+  const p = parseInt(document.getElementById('inManPwm').value || '140', 10);
+  fetch('/api/manual', {method:'POST', body: new URLSearchParams({l: dl*p, r: dr*p, dur: 450})});
+}
+function manStop(){
+  fetch('/api/manual', {method:'POST', body: new URLSearchParams({l: 0, r: 0, dur: 0})});
+}
+function manCal(cmd){
+  fetch('/api/manual/cal', {method:'POST', body: new URLSearchParams({cmd})}).then(r=>r.text()).then(t=>document.getElementById('calMsg').textContent=t);
 }
 
 function setState(st){

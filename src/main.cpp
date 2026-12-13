@@ -20,13 +20,35 @@ const uint8_t SENSOR_PINS[5] = {4, 5, 6, 7, 8};
 volatile int g_obstacleCm = 18; // mutable copy for remote tuning (Core 0 <-> Core 1)
 volatile int g_obsTurnPwm   = 155;
 volatile int g_obsTurn90LMs = 320;
-volatile int g_obsTurn90RMs = 320;
+volatile int g_obsTurn90RMs = 300;
 volatile int g_obsDrivePwm  = 150;
-volatile int g_obsOutMs     = 450;
-volatile int g_obsPassMs    = 850;
-volatile int g_uCreepMs     = 120;
-volatile int g_uSpinSpeed   = 155;
-volatile int g_uAlignMs     = 55;
+volatile int g_obsOutMs     = 320;
+volatile int g_obsPassMs    = 500;
+volatile int g_uCreepMs     = 80;
+volatile int g_uSpinSpeed   = 135;
+volatile int g_uAlignMs     = 30;
+volatile int g_juncCreepMs  = 180;
+volatile int g_obsRetMaxMs  = 2000;
+volatile int g_obsCrossMs   = 0;     // 0 = tự tính 33000/DrivePWM
+volatile int g_juncTurnSpd  = 130;
+volatile int g_juncTurnMinMs= 200;
+volatile int g_juncTurnMaxMs= 750;
+volatile int g_juncCooldownMs = 350;
+volatile int g_gapStraightMs = 130;
+volatile int g_obsOutPwm     = 150;
+volatile int g_obsPassPwm    = 150;
+volatile int g_obsRetPwm     = 150;
+volatile int g_obsTurnParMs  = 0;
+volatile int g_obsTurnInMs   = 0;
+volatile int g_obsAlignMaxMs = 0;
+char g_obsRoute[24] = "A";
+uint8_t g_obsAvoidIdx = 0;
+volatile int g_manPwmL = 0;
+volatile int g_manPwmR = 0;
+volatile uint32_t g_manUntil = 0;
+volatile bool g_manualCalActive = false;
+volatile bool g_nvsSavePending = false;
+volatile bool g_calSavePending = false;
 #define WALL_SPEED      105
 #define RGB_PIN 48 // Đổi thành 38 nếu board của bạn dùng LED ở chân 38
 
@@ -51,7 +73,7 @@ volatile float Ki = 0.000; // Thường để 0 với xe dò line tốc độ tr
 
 // Ngưỡng nhận diện vạch đen (0 - 1000 sau hiệu chuẩn)
 volatile uint16_t LINE_THRESHOLD = 300; // mutable for remote tuning (Core 0 <-> Core 1)
-const bool LINE_IS_BLACK = true; // true: vạch đen nền trắng | false: vạch trắng nền đen
+volatile bool LINE_IS_BLACK = true; // true: vạch đen nền trắng | false: vạch trắng nền đen
 
 // ================================================================
 // 3. BIẾN TOÀN CỤC
@@ -103,46 +125,76 @@ uint32_t g_btnIgnoreUntil = 0;
 uint32_t g_recoverSlowUntil = 0;
 
 void nvsSaveCalibration() {
-  if (!g_prefs.begin(kPrefsNamespace, false)) return;
+  Preferences prefs;
+  if (!prefs.begin(kPrefsNamespace, false)) {
+    Serial.println("[NVS] LOI mo namespace de luu hieu chuan");
+    return;
+  }
   char kMin[10], kMax[10];
   for (int i = 0; i < 5; i++) {
     snprintf(kMin, sizeof(kMin), "cmin%d", i);
     snprintf(kMax, sizeof(kMax), "cmax%d", i);
-    g_prefs.putUShort(kMin, sensorMin[i]);
-    g_prefs.putUShort(kMax, sensorMax[i]);
+    prefs.putUShort(kMin, sensorMin[i]);
+    prefs.putUShort(kMax, sensorMax[i]);
   }
-  g_prefs.putBool(kKeyCalOk, true);
-  g_prefs.end();
+  prefs.putBool(kKeyCalOk, true);
+  prefs.end();
   g_hasSavedCal = true;
   Serial.println("[NVS] Da luu du lieu hieu chuan QTR-5RC");
 }
 
-void nvsLoadParams() {
-  if (!g_prefs.begin(kPrefsNamespace, false)) return;
-  Kp   = g_prefs.getFloat(kKeyKp, Kp);
-  Ki   = g_prefs.getFloat(kKeyKi, Ki);
-  Kd   = g_prefs.getFloat(kKeyKd, Kd);
-  BASE_SPEED = g_prefs.getInt(kKeyBaseSpeed, BASE_SPEED);
-  g_obstacleCm = g_prefs.getInt(kKeyObstacleCm, g_obstacleCm);
-  LINE_THRESHOLD = g_prefs.getUShort(kKeyLineThreshold, LINE_THRESHOLD);
-  g_obsTurnPwm   = g_prefs.getInt("ob_tpwm", g_obsTurnPwm);
-  g_obsTurn90LMs = g_prefs.getInt("ob_t90l", g_obsTurn90LMs);
-  g_obsTurn90RMs = g_prefs.getInt("ob_t90r", g_obsTurn90RMs);
-  g_obsDrivePwm  = g_prefs.getInt("ob_dpwm", g_obsDrivePwm);
-  g_obsOutMs     = g_prefs.getInt("ob_out",  g_obsOutMs);
-  g_obsPassMs    = g_prefs.getInt("ob_pass", g_obsPassMs);
-  g_uCreepMs     = g_prefs.getInt("u_creep", g_uCreepMs);
-  g_uSpinSpeed   = g_prefs.getInt("u_spin",  g_uSpinSpeed);
-  g_uAlignMs     = g_prefs.getInt("u_align", g_uAlignMs);
+void setRouteCStr(const char* str);
+void setObsRouteCStr(const char* str);
 
-  if (g_prefs.getBool(kKeyCalOk, false)) {
+void nvsLoadParams() {
+  Preferences prefs;
+  if (!prefs.begin(kPrefsNamespace, true)) {
+    Serial.println("[NVS] Chua co du lieu da luu, dung mac dinh");
+    return;
+  }
+  Kp   = prefs.getFloat(kKeyKp, Kp);
+  Ki   = prefs.getFloat(kKeyKi, Ki);
+  Kd   = prefs.getFloat(kKeyKd, Kd);
+  BASE_SPEED = prefs.getInt(kKeyBaseSpeed, BASE_SPEED);
+  g_obstacleCm = prefs.getInt(kKeyObstacleCm, g_obstacleCm);
+  LINE_THRESHOLD = prefs.getUShort(kKeyLineThreshold, LINE_THRESHOLD);
+  g_obsTurnPwm   = prefs.getInt("ob_tpwm", g_obsTurnPwm);
+  g_obsTurn90LMs = prefs.getInt("ob_t90l", g_obsTurn90LMs);
+  g_obsTurn90RMs = prefs.getInt("ob_t90r", g_obsTurn90RMs);
+  g_obsDrivePwm  = prefs.getInt("ob_dpwm", g_obsDrivePwm);
+  g_obsOutMs     = prefs.getInt("ob_out",  g_obsOutMs);
+  g_obsPassMs    = prefs.getInt("ob_pass", g_obsPassMs);
+  g_uCreepMs     = prefs.getInt("u_creep", g_uCreepMs);
+  g_uSpinSpeed   = prefs.getInt("u_spin",  g_uSpinSpeed);
+  g_uAlignMs     = prefs.getInt("u_align", g_uAlignMs);
+  g_juncCreepMs  = prefs.getInt("j_creep", g_juncCreepMs);
+  LINE_IS_BLACK  = prefs.getBool("line_blk", LINE_IS_BLACK);
+  g_obsRetMaxMs  = prefs.getInt("ob_ret",  g_obsRetMaxMs);
+  g_obsCrossMs   = prefs.getInt("ob_crs",  g_obsCrossMs);
+  g_juncTurnSpd  = prefs.getInt("j_tspd",  g_juncTurnSpd);
+  g_juncTurnMinMs= prefs.getInt("j_tmin",  g_juncTurnMinMs);
+  g_juncTurnMaxMs= prefs.getInt("j_tmax",  g_juncTurnMaxMs);
+  g_juncCooldownMs = prefs.getInt("j_cd",  g_juncCooldownMs);
+  g_gapStraightMs = prefs.getInt("g_str",  g_gapStraightMs);
+  g_obsOutPwm    = prefs.getInt("ob_opwm", g_obsOutPwm);
+  g_obsPassPwm   = prefs.getInt("ob_ppwm", g_obsPassPwm);
+  g_obsRetPwm    = prefs.getInt("ob_rpwm", g_obsRetPwm);
+  g_obsTurnParMs = prefs.getInt("ob_tpar", g_obsTurnParMs);
+  g_obsTurnInMs  = prefs.getInt("ob_tin",  g_obsTurnInMs);
+  g_obsAlignMaxMs= prefs.getInt("ob_amax", g_obsAlignMaxMs);
+  char rBuf[40] = {0};
+  if (prefs.getString("route", rBuf, sizeof(rBuf)) > 0) setRouteCStr(rBuf);
+  char oBuf[24] = {0};
+  if (prefs.getString("obs_rt", oBuf, sizeof(oBuf)) > 0) setObsRouteCStr(oBuf);
+
+  if (prefs.getBool(kKeyCalOk, false)) {
     bool valid = true;
     char kMin[10], kMax[10];
     for (int i = 0; i < 5; i++) {
       snprintf(kMin, sizeof(kMin), "cmin%d", i);
       snprintf(kMax, sizeof(kMax), "cmax%d", i);
-      uint16_t mn = g_prefs.getUShort(kMin, QTR_TIMEOUT_US);
-      uint16_t mx = g_prefs.getUShort(kMax, 0);
+      uint16_t mn = prefs.getUShort(kMin, QTR_TIMEOUT_US);
+      uint16_t mx = prefs.getUShort(kMax, 0);
       if (mx > QTR_TIMEOUT_US) mx = QTR_TIMEOUT_US;
       if (mx <= mn) valid = false;
       sensorMin[i] = mn;
@@ -150,7 +202,8 @@ void nvsLoadParams() {
     }
     g_hasSavedCal = valid;
   }
-  g_prefs.end();
+  prefs.end();
+  Serial.println("[NVS] Da nap thong so tu NVS");
 }
 
 void setMotors(int leftSpeed, int rightSpeed);
@@ -176,24 +229,66 @@ bool emergencyStopPressed() {
 }
 
 // Save tunable parameters to NVS
+void getRouteCStr(char* out, size_t maxLen);
+void getObsRouteCStr(char* out, size_t maxLen);
+
 void nvsSaveParams() {
-  if (!g_prefs.begin(kPrefsNamespace, false)) return;
-  g_prefs.putFloat(kKeyKp, Kp);
-  g_prefs.putFloat(kKeyKi, Ki);
-  g_prefs.putFloat(kKeyKd, Kd);
-  g_prefs.putInt(kKeyBaseSpeed, BASE_SPEED);
-  g_prefs.putInt(kKeyObstacleCm, g_obstacleCm);
-  g_prefs.putUShort(kKeyLineThreshold, LINE_THRESHOLD);
-  g_prefs.putInt("ob_tpwm", g_obsTurnPwm);
-  g_prefs.putInt("ob_t90l", g_obsTurn90LMs);
-  g_prefs.putInt("ob_t90r", g_obsTurn90RMs);
-  g_prefs.putInt("ob_dpwm", g_obsDrivePwm);
-  g_prefs.putInt("ob_out",  g_obsOutMs);
-  g_prefs.putInt("ob_pass", g_obsPassMs);
-  g_prefs.putInt("u_creep", g_uCreepMs);
-  g_prefs.putInt("u_spin",  g_uSpinSpeed);
-  g_prefs.putInt("u_align", g_uAlignMs);
-  g_prefs.end();
+  Preferences prefs;
+  if (!prefs.begin(kPrefsNamespace, false)) {
+    Serial.println("[NVS] LOI mo namespace de luu thong so");
+    return;
+  }
+  prefs.putFloat(kKeyKp, Kp);
+  prefs.putFloat(kKeyKi, Ki);
+  prefs.putFloat(kKeyKd, Kd);
+  prefs.putInt(kKeyBaseSpeed, BASE_SPEED);
+  prefs.putInt(kKeyObstacleCm, g_obstacleCm);
+  prefs.putUShort(kKeyLineThreshold, LINE_THRESHOLD);
+  prefs.putInt("ob_tpwm", g_obsTurnPwm);
+  prefs.putInt("ob_t90l", g_obsTurn90LMs);
+  prefs.putInt("ob_t90r", g_obsTurn90RMs);
+  prefs.putInt("ob_dpwm", g_obsDrivePwm);
+  prefs.putInt("ob_out",  g_obsOutMs);
+  prefs.putInt("ob_pass", g_obsPassMs);
+  prefs.putInt("u_creep", g_uCreepMs);
+  prefs.putInt("u_spin",  g_uSpinSpeed);
+  prefs.putInt("u_align", g_uAlignMs);
+  prefs.putInt("j_creep", g_juncCreepMs);
+  prefs.putBool("line_blk", LINE_IS_BLACK);
+  prefs.putInt("ob_ret",  g_obsRetMaxMs);
+  prefs.putInt("ob_crs",  g_obsCrossMs);
+  prefs.putInt("j_tspd",  g_juncTurnSpd);
+  prefs.putInt("j_tmin",  g_juncTurnMinMs);
+  prefs.putInt("j_tmax",  g_juncTurnMaxMs);
+  prefs.putInt("j_cd",    g_juncCooldownMs);
+  prefs.putInt("g_str",   g_gapStraightMs);
+  prefs.putInt("ob_opwm", g_obsOutPwm);
+  prefs.putInt("ob_ppwm", g_obsPassPwm);
+  prefs.putInt("ob_rpwm", g_obsRetPwm);
+  prefs.putInt("ob_tpar", g_obsTurnParMs);
+  prefs.putInt("ob_tin",  g_obsTurnInMs);
+  prefs.putInt("ob_amax", g_obsAlignMaxMs);
+  char routeBuf[40];
+  getRouteCStr(routeBuf, sizeof(routeBuf));
+  prefs.putString("route", routeBuf);
+  char obsBuf[24];
+  getObsRouteCStr(obsBuf, sizeof(obsBuf));
+  prefs.putString("obs_rt", obsBuf);
+  prefs.end();
+  Serial.println("[NVS] Da luu toan bo thong so + route vao NVS");
+}
+
+void requestNvsSave() { g_nvsSavePending = true; }
+void requestCalSave() { g_calSavePending = true; }
+void processPendingNvsSave() {
+  if (g_nvsSavePending) {
+    g_nvsSavePending = false;
+    nvsSaveParams();
+  }
+  if (g_calSavePending) {
+    g_calSavePending = false;
+    nvsSaveCalibration();
+  }
 }
 
 // Recalculate any derived parameters after tuning (placeholder — existing values used directly)
@@ -224,31 +319,43 @@ void requestStateChange(RobotState newState) {
 // Called from Core 1 (start of loop) to apply pending state change
 // Updates currentState + RGB LED synchronously
 void applyPendingStateChange() {
+  bool changed = false;
+  RobotState nextState = ROBOT_STANDBY;
   portENTER_CRITICAL(&g_stateMux);
   if (g_stateChangePending) {
-    if (g_pendingState == ROBOT_LINE_FOLLOW && currentState != ROBOT_LINE_FOLLOW &&
-        currentState != ROBOT_OBSTACLE_AVOID) {
-      lastLineDirection = 0;
-      lastError = 0;
-      integral = 0;
-      wasLost = false;
-      speedScale = 1.0f;
-      g_obsHits = 0;
-      g_recoverSlowUntil = 0;
-      noAvoidUntil = 0;
-      routeStart();   // bắt đầu lượt chạy mới
-    }
-    currentState = g_pendingState;
-    // Update RGB LED to match new state (same colors as state handlers)
-    switch (currentState) {
-      case ROBOT_STANDBY:      neopixelWrite(RGB_PIN, 40, 30, 0); break;
-      case ROBOT_CALIBRATING:  neopixelWrite(RGB_PIN, 0, 0, 40); break;
-      case ROBOT_LINE_FOLLOW:  neopixelWrite(RGB_PIN, 0, 40, 0); break;
-      case ROBOT_OBSTACLE_AVOID: neopixelWrite(RGB_PIN, 40, 0, 40); break;
-    }
+    nextState = g_pendingState;
     g_stateChangePending = false;
+    changed = true;
   }
   portEXIT_CRITICAL(&g_stateMux);
+
+  if (!changed) return;
+
+  if (nextState == ROBOT_LINE_FOLLOW && currentState != ROBOT_LINE_FOLLOW &&
+      currentState != ROBOT_OBSTACLE_AVOID) {
+    lastLineDirection = 0;
+    lastError = 0;
+    integral = 0;
+    wasLost = false;
+    speedScale = 1.0f;
+    g_obsHits = 0;
+    g_recoverSlowUntil = 0;
+    noAvoidUntil = 0;
+    g_obsAvoidIdx = 0;
+    routeStart();   // bắt đầu lượt chạy mới
+  }
+  if (nextState != ROBOT_MANUAL) {
+    setMotors(0, 0);
+    g_manUntil = 0; g_manPwmL = 0; g_manPwmR = 0;
+  }
+  currentState = nextState;
+  switch (currentState) {
+    case ROBOT_STANDBY:        neopixelWrite(RGB_PIN, 40, 30, 0); break;
+    case ROBOT_CALIBRATING:    neopixelWrite(RGB_PIN, 0, 0, 40); break;
+    case ROBOT_LINE_FOLLOW:    neopixelWrite(RGB_PIN, 0, 40, 0); break;
+    case ROBOT_OBSTACLE_AVOID: neopixelWrite(RGB_PIN, 40, 0, 40); break;
+    case ROBOT_MANUAL:         neopixelWrite(RGB_PIN, 0, 40, 40); break;
+  }
 }
 
 // ================================================================
@@ -319,14 +426,36 @@ int readLinePosition(bool &hasLine) {
     }
 
     if (!LINE_IS_BLACK) norm = 1000 - norm;
+
+    // --- Lọc trung vị 5 mẫu (median-of-5) chống gai nhiễu 1-2 chu kỳ ---
+    static uint16_t medBuf[5][5] = {{0}};
+    static uint8_t  medIdx[5]    = {0};
+    static bool     medInit[5]   = {false};
+    if (!medInit[i]) {
+      for (uint8_t k = 0; k < 5; k++) medBuf[i][k] = (uint16_t)norm;
+      medInit[i] = true;
+    } else {
+      medBuf[i][medIdx[i]] = (uint16_t)norm;
+      medIdx[i] = (medIdx[i] + 1) % 5;
+    }
+    uint16_t tmp[5];
+    for (uint8_t k = 0; k < 5; k++) tmp[k] = medBuf[i][k];
+    for (uint8_t a = 0; a < 4; a++) {
+      for (uint8_t b = a + 1; b < 5; b++) {
+        if (tmp[b] < tmp[a]) { uint16_t t = tmp[a]; tmp[a] = tmp[b]; tmp[b] = t; }
+      }
+    }
+    norm = tmp[2];
+    // ------------------------------------------------------------------
+
     sensorValues[i] = norm;
 
     if (norm > LINE_THRESHOLD) {
       hasLine = true;
     }
 
-    // Lọc nhiễu nền nhỏ hơn 50
-    if (norm > 230) {
+    // Lọc nhiễu nền (nâng lên 220 theo mức nền trắng thực tế của sân)
+    if (norm > 220) {
       // Trọng số các mắt từ trái sang phải: -2000, -1000, 0, +1000, +2000
       int weight = (i - 2) * 1000;
       weightedSum += (long)norm * weight;
@@ -397,6 +526,24 @@ void getRouteCStr(char* out, size_t maxLen) {
 
 void setRouteCStr(const char* str) {
   if (str) loadRoute(str);
+}
+
+void getObsRouteCStr(char* out, size_t maxLen) {
+  if (!out || maxLen == 0) return;
+  strncpy(out, g_obsRoute, maxLen - 1);
+  out[maxLen - 1] = '\0';
+}
+
+void setObsRouteCStr(const char* str) {
+  if (!str) return;
+  size_t j = 0;
+  for (size_t i = 0; str[i] && j < sizeof(g_obsRoute) - 1; i++) {
+    char c = toupper((unsigned char)str[i]);
+    if (c == 'A' || c == 'L' || c == 'R' || c == 'N') g_obsRoute[j++] = c;
+  }
+  if (j == 0) g_obsRoute[j++] = 'A';
+  g_obsRoute[j] = '\0';
+  g_obsAvoidIdx = 0;
 }
 
 static void fillTelemetrySnap(TelemetrySnapshot& snap, uint32_t ts, int32_t pL, int32_t pR, float distCm) {
@@ -494,7 +641,10 @@ void followLine() {
 
   int dynamicBase = BASE_SPEED - (abs(position) / 5);
   dynamicBase = constrain(dynamicBase, 35, BASE_SPEED);
-  if (millis() < g_recoverSlowUntil && dynamicBase > 60) dynamicBase = 60; // hãm nhẹ sau khi vừa bắt lại line chéo góc
+  if (millis() < g_recoverSlowUntil) {
+    if (dynamicBase > 90) dynamicBase = 90;
+    correction *= 0.65f; // giảm bớt lực bẻ lái để hết lắc sau khi vừa bắt lại line
+  }
   dynamicBase = (int)(dynamicBase * speedScale);
 
   int leftSpeed = dynamicBase + (int)correction;
@@ -550,6 +700,7 @@ void handleStandby() {
 
   // Vòng chờ không chặn: đọc cảm biến + cập nhật telemetry ~20Hz trong khi chờ nút
   while (true) {
+    processPendingNvsSave();
     applyPendingStateChange();
   emergencyStopPressed();
     if (currentState != ROBOT_STANDBY) {
@@ -607,6 +758,7 @@ void handleStandby() {
   g_obsHits = 0;
       g_recoverSlowUntil = 0;
   noAvoidUntil = 0;
+  g_obsAvoidIdx = 0;
   routeStart();                              // reset route/đếm ngã rẽ/đồng hồ chạy
   currentState = ROBOT_LINE_FOLLOW;
   standbyMsgPrinted = false; // reset cho lần sau nếu quay lại STANDBY
@@ -629,14 +781,43 @@ void handleObstacleAvoid() {
   }
 }
 
+void handleManual() {
+  if (emergencyStopPressed()) {
+    setMotors(0, 0);
+    return;
+  }
+  if (millis() < g_manUntil) {
+    setMotors(g_manPwmL, g_manPwmR);
+    g_lastPwmL = g_manPwmL; g_lastPwmR = g_manPwmR;
+  } else {
+    setMotors(0, 0);
+    g_lastPwmL = 0; g_lastPwmR = 0;
+  }
+  if (g_manualCalActive) {
+    uint16_t raw[5];
+    readRawSensors(raw);
+    for (uint8_t i = 0; i < 5; i++) {
+      if (raw[i] < sensorMin[i]) sensorMin[i] = raw[i];
+      if (raw[i] > sensorMax[i]) sensorMax[i] = raw[i];
+    }
+  }
+  bool h = false;
+  readLinePosition(h);
+  delay(10);
+}
+
 // ================================================================
 // 7. VÒNG LẬP CHÍNH (State Machine, Core 1)
 // ================================================================
 void loop() {
   // Apply any pending state change requested from Core 0 (web UI)
+  processPendingNvsSave();
   applyPendingStateChange();
 
   switch (currentState) {
+    case ROBOT_MANUAL:
+      handleManual();
+      break;
     case ROBOT_CALIBRATING:
       handleCalibrate();
       break;
