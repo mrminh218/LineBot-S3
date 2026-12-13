@@ -1,6 +1,6 @@
 # LineBot-S3 — Xe Dò Line & Né Vật Cản ESP32-S3
 
-> **[English version](README.md)**
+> **[English version](/readme.md)**
 
 Firmware điều khiển xe tự hành dò line và né vật cản trên vi điều khiển **ESP32-S3**, thiết kế theo kiến trúc **2 nhân (Dual-Core)** thời gian thực kết hợp giao diện **Web Debug không dây** qua Wi-Fi Access Point (`192.168.4.1`), lưu cấu hình vào bộ nhớ flash **NVS** và xuất **Event Log CSV** để phân tích.
 
